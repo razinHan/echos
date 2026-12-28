@@ -220,7 +220,8 @@ async function videosOf(ids) {
   return (await youTube("videos", { part: "snippet,contentDetails", id: ids.slice(0, 50).join(","), hl: "en" })).map(item => {
     const { title, localized, liveBroadcastContent } = item.snippet, english = localized?.title ?? "";
     return { id: item.id, title, title_en: english !== title && !making.needsEnglish(english) ? english : "",
-      seconds: making.parseDuration(item.contentDetails.duration), hasSubs: item.contentDetails.caption === "true", finished: (liveBroadcastContent ?? "none") === "none" };
+      seconds: making.parseDuration(item.contentDetails.duration), hasSubs: item.contentDetails.caption === "true", finished: (liveBroadcastContent ?? "none") === "none",
+      published: Date.parse(item.snippet.publishedAt) / 1000 || 0 };
   });
 }
 
@@ -254,16 +255,23 @@ async function look() {
       const [status, message] = making.newUpload(video.title, video.seconds, await subLanguages(video)) ?? [""];
       await change("seen", [], list => [...list, video.id].slice(-500));
       if (!status || (await overview()).videos.some(v => v.id === video.id)) continue;
-      await addVideo({ id: video.id, title: video.title, title_en: video.title_en, seconds: video.seconds, status, message, added: now() });
+      await addVideo({ id: video.id, title: video.title, title_en: video.title_en, seconds: video.seconds, published: video.published, status, message, added: now() });
       found++;
     }
   }
   return { new: found };
 }
+/** The upload date of videos that came without one, so the list can be sorted by it. */
+async function findDates() {
+  const todo = (await own()).filter(v => !v.published && !v.noDate).map(v => v.id).slice(0, 50);
+  const found = new Map((await videosOf(todo)).map(v => [v.id, v.published]));
+  for (const id of todo) await setVideo(id, { published: found.get(id) ?? 0, noDate: !found.get(id) });
+}
+
 /** While the page is open, it looks every 10 minutes by itself. */
 async function lookNow() {
   if ((await keys()).youtube && now() - await kept.get("looked", 0) > 600)
-    await look().catch(problem => { if (!(problem instanceof Problem)) console.error(problem); });
+    await look().then(findDates).catch(problem => { if (!(problem instanceof Problem)) console.error(problem); });
 }
 const latest = async channel => (await youTube("playlistItems", { part: "contentDetails", playlistId: channel.uploads, maxResults: 10 })).map(i => i.contentDetails.videoId);
 
@@ -296,13 +304,15 @@ async function overview() {
       if (finished || !list.has(video.id)) list.set(video.id, { ...video, device: theirs.name });
     } else others.set(video.id, { ...video, device: theirs.name });
   }
+  const dates = {}; // one device can know the upload date that another one is missing
+  for (const video of [...mine, ...Object.values(state.others).flatMap(d => d.videos)]) if (video.published) dates[video.id] = video.published;
   const { gemini, youtube } = await keys();
   // A finished video of another device comes before mine. So does everything else, when mine only asks.
   const stays = v => !["ready", "incomplete"].includes(list.get(v.id)?.status) && (v.status !== "ask" || !list.has(v.id) && !others.has(v.id));
   const here = mine.filter(stays), shown = new Set(here.map(v => v.id));
   const videos = [...here, ...[...list.values()].filter(v => !shown.has(v.id))];
   return {
-    mode: "web", videos: videos.sort((a, b) => (b.added ?? 0) - (a.added ?? 0)), others: [...others.values()].filter(v => !list.has(v.id)), unknown: [],
+    mode: "web", videos: videos.map(v => ({ ...v, published: dates[v.id] ?? 0 })).sort((a, b) => (b.added ?? 0) - (a.added ?? 0)), others: [...others.values()].filter(v => !list.has(v.id)), unknown: [],
     trouble: "", paused_until: 0, folder: "", channels: await kept.get("channels") ?? (await pc())?.channels ?? [], ...await countOfAll(),
     style: await kept.get("style", null),
     keys: { gemini: !!gemini, youtube: !!youtube }, hasPc: await hasPc(),
@@ -317,7 +327,7 @@ async function check(link) {
   if (!video?.finished || !video.seconds) throw new Problem("I can't use that video. It may be private, live, or deleted.");
   const known = (await overview()).videos.find(v => v.id === id);
   const done = (await kept.names(`piece ${id} `)).length;
-  return { id, title: video.title, title_en: video.title_en || known?.title_en || "", seconds: video.seconds, status: known?.status ?? "",
+  return { id, title: video.title, title_en: video.title_en || known?.title_en || "", seconds: video.seconds, published: video.published, status: known?.status ?? "",
     subs: await subLanguages(video), cost: Math.max(0, making.splitVideo(video.seconds).length - done), ...await countOfAll() };
 }
 
@@ -328,11 +338,11 @@ const actions = {
   check, look,
   async add(link) {
     if (!(await keys()).gemini) throw new Problem("Add your Gemini key in Settings first.");
-    const { id, title, title_en, seconds, status } = await check(link);
+    const { id, title, title_en, seconds, published, status } = await check(link);
     if (status === "ready") throw new Problem("You already have subs for that video.");
     await shared.tell("back", id);
     if ((await own()).some(v => v.id === id)) await setVideo(id, { status: "waiting", message: "" });
-    else await addVideo({ id, title, title_en, seconds, status: "waiting", added: now() });
+    else await addVideo({ id, title, title_en, seconds, published, status: "waiting", added: now() });
     work();
   },
   async make(id) {

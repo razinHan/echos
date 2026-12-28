@@ -45,6 +45,45 @@ const english = {
   get on() { return localStorage.getItem("english") !== "no"; },
   set on(value) { localStorage.setItem("english", value ? "yes" : "no"); },
 };
+// Every way to sort, with the words for both directions. The first direction is the usual one.
+const SORTS = {
+  published: { name: "Upload date", value: v => v.published || null, ways: ["Newest first", "Oldest first"], down: true },
+  made: { name: "Subs made", value: v => v.made || v.added || null, ways: ["Newest first", "Oldest first"], down: true },
+  title: { name: "Title", value: v => nameOf(v), ways: ["A to Z", "Z to A"] },
+  seconds: { name: "Length", value: v => v.seconds, ways: ["Longest first", "Shortest first"], down: true },
+};
+const sorting = {
+  get by() { const by = localStorage.getItem("sort"); return SORTS[by] ? by : "published"; },
+  get turned() { return localStorage.getItem("sort turned") === "yes"; },
+  set(by, turned) {
+    localStorage.setItem("sort", by);
+    localStorage.setItem("sort turned", turned ? "yes" : "no");
+    draw(true);
+  },
+};
+function sorted(videos) {
+  const { value, down = false } = SORTS[sorting.by], turn = down !== sorting.turned ? -1 : 1;
+  return [...videos].sort((a, b) => {
+    const [x, y] = [value(a), value(b)];
+    if (x === null || y === null) return (x === null) - (y === null); // unknown dates are always last
+    return turn * (typeof x === "string" ? x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" }) : x - y);
+  });
+}
+const day = seconds => new Date(seconds * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** The date that the list is sorted by. */
+const dateOf = video => sorting.by === "made" ? video.made || video.added ? `Subs made ${day(video.made || video.added)}` : "" : video.published ? `Uploaded ${day(video.published)}` : "";
+
+function sortRow() {
+  const choose = h("select", { ariaLabel: "Sort by", onchange: event => sorting.set(event.target.value, false) },
+    Object.entries(SORTS).map(([id, { name }]) => h("option", { value: id }, name)));
+  choose.value = sorting.by;
+  choose.dataset.key = "sort";
+  const turn = button(`${SORTS[sorting.by].ways[Number(sorting.turned)]} ⇅`, () => sorting.set(sorting.by, !sorting.turned));
+  turn.dataset.key = "turn";
+  return h("div.row", h("span.small", "Sort by"), choose, turn);
+}
+
 const nameOf = video => english.on && video.title_en || video.title;
 
 function note(text) {
@@ -221,13 +260,13 @@ const newCard = video => h("div.card.stack",
   h("div.row.end", button("Skip", () => send("skip", video.id), "plain"), button(video.status === "file" ? "Use Gemini" : "Make subs", () => makeSubs(`https://youtu.be/${video.id}`, video.status === "file"))));
 
 const readyCard = video => h("div.stack", picture(video, true),
-  h("div.beside", h("div.grow", h("p.title", nameOf(video)), h("p.small", video.status === "incomplete" ? "Some parts are missing" : video.device && !video.message.startsWith("Made on") ? `From your ${video.device === "Browser" ? "browser" : video.device === "PC" ? "PC" : "phone"}` : video.message || "Ready")), menu(video)),
+  h("div.beside", h("div.grow", h("p.title", nameOf(video)), h("p.small", dateOf(video)), h("p.small", video.status === "incomplete" ? "Some parts are missing" : video.device && !video.message.startsWith("Made on") ? `From your ${video.device === "Browser" ? "browser" : video.device === "PC" ? "PC" : "phone"}` : video.message || "Ready")), menu(video)),
   video.status === "incomplete" && !video.device && button("Try missing parts", () => send("make", video.id)));
 
 const section = (title, about, ...inside) => h("section.section", h("div", h("h2", title), about && h("p.small", about)), ...inside);
 
 function videosPage() {
-  const by = (...states) => list.videos.filter(v => states.includes(v.status));
+  const by = (...states) => sorted(list.videos.filter(v => states.includes(v.status)));
   const busy = by("working", "waiting", "paused", "failed"), fresh = by("ask"), missing = by("file"), ready = by("ready", "incomplete"), skipped = by("skipped");
   return [
     h("div.top", h("h1", "Videos"), button("Refresh", async () => {
@@ -240,6 +279,7 @@ function videosPage() {
     busy.map(video => busyCard(video)), list.others.map(video => busyCard(video, video.device)),
     list.unknown.length > 0 && section("Files I can't use", "", h("div.card.list", list.unknown.map(file => h("div", h("div", h("b", file.name), h("p.small", file.why)))))),
     !document.documentElement.dataset.echosExtension && ready.length > 0 && h("div.card", h("b", "Subs on YouTube need the echoS extension"), h("p.small", "Without it, a video opens on YouTube without subs.")),
+    list.videos.length > 1 && sortRow(),
     fresh.length > 0 && section("New videos. Make subs?", "", fresh.map(newCard)),
     missing.length > 0 && section("No video file yet", `Put the file in the videos folder${web ? " on your PC" : ""}. Then local AI starts by itself.`, missing.map(newCard)),
     section("Ready", "", ready.length ? h("div.grid", ready.map(readyCard)) : h("p.small", "No subs yet. Press Add a link to begin.")),
