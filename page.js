@@ -1,4 +1,6 @@
 // The page of echoS. It works in two ways: with the program on your PC (helper.py), or as a website that does everything itself (site.js).
+import * as styles from "./style.js";
+
 const $ = id => document.getElementById(id);
 /** h("p.small", { onclick }, child, "text") makes one element. */
 function h(what, ...rest) {
@@ -287,22 +289,108 @@ function settingsPage() {
       list.channels.map(channel => h("div", h("span", channel.title), h("span.own", button("Remove", () => send("unwatch", channel.id), "plain")))),
       h("div", h("span.small", list.channels.length ? "" : "You follow no channels yet."), h("span.own", button("Follow a channel", () => openDialog("Follow a channel",
         field("Channel", "name", { placeholder: "@channelname" }), "Follow", form => ask("watch", form.name.value).then(refresh))))))),
+    section("Look", "The same on all your devices.", h("div.card.list",
+      h("div", h("div", "Subtitle style", h("p.small", "Colors, fonts and backgrounds")), h("span.own", button("Change", () => { location.hash = "style"; }, "plain"))),
+      h("div", h("div.stack",
+        choices("App color", styles.THEMES.map(t => swatch(t.name, style().theme === t.id, `linear-gradient(135deg, ${t.day.main} 50%, ${t.night.main} 50%)`,
+          () => setStyle({ theme: t.id }))), "swatches"),
+        choices("Day or night", styles.MODES.map(m => chip(m.name, style().mode === m.id, () => setStyle({ mode: m.id })))))))),
     section("Videos", "", h("div.card.list", h("div", h("div", "English titles", h("p.small", "Off: titles stay as the uploader wrote them")),
       h("input.switch", { type: "checkbox", role: "switch", ariaLabel: "English titles", checked: english.on, onchange: event => { english.on = event.target.checked; draw(true); } })))),
   ];
 }
 
+// ---------- how the subs and the app look ----------
+let changing = null; // a style that is being saved, so an older answer can't bring the old one back
+let kind = "spoken"; // which of the two kinds of text you are changing
+const style = () => styles.readStyle(changing ?? list?.style);
+
+async function setStyle(changes) {
+  const mine = changing = { ...style(), ...changes };
+  dressPage();
+  draw(true);
+  await send("style", mine);
+  if (changing === mine) changing = null;
+}
+
+const darkDevice = matchMedia("(prefers-color-scheme: dark)");
+darkDevice.onchange = () => dressPage();
+/** Colors the page, and tells the extension in this browser how its subs should look. */
+function dressPage() {
+  const now = style(), root = document.documentElement;
+  const night = now.mode === "night" || now.mode === "auto" && darkDevice.matches;
+  const paint = styles.THEMES.find(theme => theme.id === now.theme)[night ? "night" : "day"];
+  for (const [name, color] of Object.entries(paint)) root.style.setProperty(`--${name.replace("onMain", "on-main")}`, color);
+  root.style.setProperty("--bad", night ? "#ff9a91" : "#b3261e");
+  root.style.colorScheme = night ? "dark" : "light";
+  root.dataset.echosStyle = JSON.stringify(now);
+}
+
+const choices = (label, buttons, look = "chips") => h("div.stack", h("h3", label), h(`div.${look}`, { role: "group", ariaLabel: label }, buttons));
+const chip = (name, chosen, run, ...inside) => {
+  const made = h("button.chip", { type: "button", onclick: run }, ...(inside.length ? inside : [name]));
+  made.setAttribute("aria-pressed", chosen);
+  made.dataset.key = `${name}`;
+  return made;
+};
+const swatch = (name, chosen, color, run) => {
+  const made = h("button.swatch", { type: "button", title: name, ariaLabel: name, onclick: run });
+  made.style.background = color;
+  made.setAttribute("aria-pressed", chosen);
+  made.dataset.key = `color ${name}`;
+  return made;
+};
+function sample(look, text) {
+  const made = h("span.sub", text);
+  styles.dress(made, look);
+  return made;
+}
+
+function stylePage() {
+  const now = style(), look = now[kind];
+  const set = changes => setStyle({ [kind]: { ...look, ...changes } });
+  const pick = (name, items) => items.map(item => chip(item.name, look[name] === item.id, () => set({ [name]: item.id })));
+  const speech = h("div.lane.lane-bottom", sample(now.spoken, "Acting isn't that hard~"));
+  speech.style.bottom = `${styles.usualPlaces(now.spoken).bottom * 100}%`;
+  return [
+    h("div.top", h("button.plain.back", { type: "button", onclick: () => { location.hash = "settings"; } }, "‹ Settings")),
+    h("h1", "Subtitle style"),
+    h("div.preview", { ariaLabel: "Example" },
+      h("div.printed-korean", "연기하는 거 어렵지 않아요~"),
+      h("div.lane.lane-top", sample(now.printed, "Meanwhile, on set")), speech),
+    choices("Ready-made", styles.LOOKS.map(ready => chip(ready.name, styles.sameStyle({ ...now, spoken: ready.spoken, printed: ready.printed }, now),
+      () => setStyle({ spoken: ready.spoken, printed: ready.printed })))),
+    h("div.tabs", { role: "group", ariaLabel: "What to change" }, [["spoken", "Spoken words"], ["printed", "Text in the video"]].map(([id, name]) =>
+      chip(name, kind === id, () => { kind = id; draw(true); }))),
+    h("div.card.stack.wide",
+      choices("Color", styles.COLORS.map(c => swatch(c.name, look.color === c.id, c.hex, () => set({ color: c.id }))), "swatches"),
+      choices("Font", styles.FONTS.map(font => {
+        const name = h("span", font.name);
+        name.style.fontFamily = styles.lineCss({ ...look, font: font.id })["font-family"];
+        name.style.fontWeight = font.weight;
+        return chip(font.name, look.font === font.id, () => set({ font: font.id }), name);
+      })),
+      choices("Outline", pick("outline", styles.OUTLINES)),
+      choices("Background", styles.BACKS.map(b => swatch(`${b.name} background`, look.back === b.id, b.hex, () => set({ back: b.id, opacity: look.opacity || 75 }))), "swatches"),
+      choices("Background strength", styles.OPACITIES.map(o => chip(o ? `${o}%` : "Off", look.opacity === o, () => set({ opacity: o }))))),
+    h("p.small", "The same on all your devices. For the size and the place, click the echoS icon at the top right of your browser. You can also drag the lines on YouTube."),
+  ];
+}
+
 // ---------- drawing ----------
-const PAGES = { videos: videosPage, context: contextPage, settings: settingsPage };
+const PAGES = { videos: videosPage, context: contextPage, settings: settingsPage, style: stylePage };
 
 function draw(always = false) {
   if (!list || !pack) return;
+  dressPage();
   const now = page + JSON.stringify(page === "context" ? pack : list);
   if (!always && now === drawn) return;
   drawn = now;
   $("page").className = `page ${page === "videos" ? "" : "narrow"}`;
+  const focus = document.activeElement?.dataset?.key;
   $("page").replaceChildren(...PAGES[page]().flat().filter(Boolean));
-  document.querySelectorAll("nav button").forEach(b => b.dataset.page === page ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  if (focus) [...$("page").querySelectorAll("[data-key]")].find(b => b.dataset.key === focus)?.focus({ preventScroll: true });
+  document.querySelectorAll("nav button").forEach(b => b.dataset.page === (page === "style" ? "settings" : page) ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
 }
 
 async function refresh() {
@@ -326,7 +414,7 @@ function showPage() {
 }
 
 document.querySelectorAll("nav button").forEach(b => { b.onclick = () => { location.hash = b.dataset.page; }; });
-window.onhashchange = showPage;
+window.onhashchange = () => { showPage(); scrollTo(0, 0); };
 document.onvisibilitychange = refresh;
 home.start(refresh);
 setInterval(refresh, web ? 2000 : 5000);

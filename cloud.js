@@ -1,6 +1,7 @@
 // The place your devices share, for the website and the extension. cloud.py on the PC and Cloud.kt on the phone do the same.
 
 import home from "./place.js";
+import { readStyle, sameStyle } from "./style.js";
 
 /** Something to tell the person. The words are ready to show. */
 export class Problem extends Error {}
@@ -153,7 +154,7 @@ const samePack = (a, b) => {
 };
 
 // ---------- sharing ----------
-const FRESH = { device: "", since: 0, others: {}, subs: {}, removed: {}, pack: null, packRev: 0, list: "", problem: "", last: 0 };
+const FRESH = { device: "", since: 0, others: {}, subs: {}, removed: {}, pack: null, packRev: 0, style: null, list: "", problem: "", last: 0 };
 
 export const shared = {
   state: () => kept.get("state", FRESH),
@@ -214,6 +215,10 @@ async function take(state, { kind, id, data, rev }, own) {
     }
   } else if (kind === "context" && id === "pack" && data) {
     await sharePack(state, readPack(data), rev);
+  } else if (kind === "style" && id === "style" && data) {
+    // Mine stays only when I changed it here since the last time. It is sent in the same round.
+    await change("style", null, now => own && now && state.style && !sameStyle(now, state.style) ? now : readStyle(data));
+    state.style = readStyle(data);
   } else if (kind === "removed") {
     if (!data) delete state.removed[id];
     else {
@@ -264,6 +269,11 @@ async function send(state, own) {
     if (saved) Object.assign(state, { pack, packRev: saved });
   } else if (pack && !samePack(pack, state.pack)) await sharePack(state, state.pack, state.packRev);
   if (!own) return;
+  const style = await kept.get("style", null);
+  if (style && !(state.style && sameStyle(style, state.style))) {
+    await cloud.put("style", "style", readStyle(style));
+    state.style = style;
+  }
   const list = await own.list(); // last, so the subs are there before a device reads that they are ready
   if (JSON.stringify(list) === state.list) return;
   await cloud.put("list", state.device, list);

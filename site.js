@@ -2,6 +2,7 @@
 // It answers the same questions as helper.py, so page.js works with both.
 import * as making from "./making.js";
 import { cloud, shared, kept, change, finger, Problem, Offline, EMPTY_PACK } from "./cloud.js";
+import { readStyle } from "./style.js";
 
 const FREE = 20; // reported by developers. Google does not publish it
 const GOOGLE = "https://generativelanguage.googleapis.com/v1/models";
@@ -302,6 +303,7 @@ async function overview() {
   return {
     mode: "web", videos: videos.sort((a, b) => (b.added ?? 0) - (a.added ?? 0)), others: [...others.values()].filter(v => !list.has(v.id)), unknown: [],
     trouble: "", paused_until: 0, folder: "", channels: await kept.get("channels") ?? (await pc())?.channels ?? [], ...await countOfAll(),
+    style: await kept.get("style", null),
     keys: { gemini: !!gemini, youtube: !!youtube }, hasPc: await hasPc(),
     account: { known: cloud.known, email: account?.email ?? "", problem: state.problem, last: state.last / 1000 },
   };
@@ -383,6 +385,7 @@ const actions = {
     await shared.sync(device);
   },
   sign_out: () => cloud.signOut(),
+  style: style => kept.set("style", readStyle(style)),
   /** Your own key. An empty one removes it. */
   async key({ kind, key }) {
     key = key.trim();
