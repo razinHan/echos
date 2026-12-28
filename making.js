@@ -97,9 +97,12 @@ export function dailyLimit(text) {
 }
 
 /** Turn Gemini's lines for one piece into lines of the whole video. */
+/** Gemini sometimes writes who speaks before the line, like "SeoYeon | Hello". */
+export const noSpeaker = (text, source) => source === "screen" ? text : text.replace(/^[^|]{1,25} \| /, "");
+
 export function readPiece(text, piece, length) {
   const lines = JSON.parse(text).map(row => ({ start: parseTime(row.start), end: parseTime(row.end),
-    text: row.english, source: row.source, ko: row.korean }));
+    text: noSpeaker(row.english, row.source), source: row.source, ko: noSpeaker(row.korean, row.source) }));
   const [from, to] = askedPart(piece, length);
   toVideoTime(lines, from);
   const outside = lines.filter(line => line.start < from - 2 || line.end > to + 2).length;
