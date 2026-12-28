@@ -1,5 +1,7 @@
 // The place your devices share, for the website and the extension. cloud.py on the PC and Cloud.kt on the phone do the same.
 
+import home from "./place.js";
+
 /** Something to tell the person. The words are ready to show. */
 export class Problem extends Error {}
 /** No internet, or the database rests. Everything here goes on, and is shared later. */
@@ -56,10 +58,12 @@ async function post(place, path, body, token) {
 }
 
 export const cloud = {
+  /** This echoS knows its database, so an email and a password are enough. */
+  known: !!home.url,
   /** Who is signed in, or null. */
   account: () => kept.get("session", null),
 
-  async signIn({ url, key, email, password }) {
+  async signIn({ url = home.url, key = home.key, email, password }) {
     const place = { url: String(url).trim().match(/^(https:\/\/[\w.-]+|http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)(?:\/.*)?$/)?.[1], key: String(key).trim() };
     if (!place.url) throw new Problem("The project address starts with https:// and ends in .supabase.co.");
     if (place.key.startsWith("sb_secret_")) throw new Problem("That is the secret key. Never use it in an app. Copy the publishable key, which starts with sb_publishable_.");

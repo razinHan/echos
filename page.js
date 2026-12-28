@@ -159,10 +159,10 @@ function addKey(kind, name) {
 
 function signIn() {
   openDialog("Share with your devices", h("div.stack",
-    h("p.small", "Use the address and the publishable key of your Supabase project, and the login that you made there."),
-    field("Project address", "url", { placeholder: "https://….supabase.co" }), field("Publishable key", "key", { placeholder: "sb_publishable_…" }),
+    ...list.account.known ? [] : [h("p.small", "Use the address and the publishable key of your Supabase project, and the login that you made there."),
+      field("Project address", "url", { placeholder: "https://….supabase.co" }), field("Publishable key", "key", { placeholder: "sb_publishable_…" })],
     field("Email", "email", { type: "email", autocomplete: "username" }), field("Password", "password", { type: "password", autocomplete: "current-password" })),
-    "Sign in", form => ask("sign_in", { url: form.url.value, key: form.key.value, email: form.email.value, password: form.password.value }).then(refresh));
+    "Sign in", form => ask("sign_in", { url: form.url?.value, key: form.key?.value, email: form.email.value, password: form.password.value }).then(refresh));
 }
 
 // ---------- videos ----------

@@ -275,7 +275,7 @@ async function overview() {
     mode: "web", videos: videos.sort((a, b) => (b.added ?? 0) - (a.added ?? 0)), others: [...others.values()].filter(v => !list.has(v.id)), unknown: [],
     trouble: "", paused_until: 0, folder: "", channels: await kept.get("channels") ?? (await pc())?.channels ?? [], ...await countOfAll(),
     keys: { gemini: !!gemini, youtube: !!youtube }, hasPc: await hasPc(),
-    account: { email: account?.email ?? "", problem: state.problem, last: state.last / 1000 },
+    account: { known: cloud.known, email: account?.email ?? "", problem: state.problem, last: state.last / 1000 },
   };
 }
 
