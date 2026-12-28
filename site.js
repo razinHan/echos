@@ -385,7 +385,7 @@ const actions = {
     await shared.sync(device);
   },
   sign_out: () => cloud.signOut(),
-  style: style => kept.set("style", readStyle(style)),
+  style: style => change("style", null, () => readStyle(style)),
   /** Your own key. An empty one removes it. */
   async key({ kind, key }) {
     key = key.trim();
