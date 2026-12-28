@@ -2,6 +2,8 @@
 // The tests compare all three, so change them together.
 
 export const MODEL = "gemini-3.8-flash";
+/** The best one first. Google often has no room for it, and still counts the try. Every model has its own free limit. */
+export const MODELS = [MODEL, "gemini-3.6-flash", "gemini-3.5-flash-lite"];
 export const TITLES_MODEL = "gemini-3.5-flash-lite";
 const PIECE = 360, OVERLAP = 5;
 

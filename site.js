@@ -16,7 +16,7 @@ const addVideo = video => change("videos", [], list => [{ message: "", done: 0, 
 
 async function forget(id) {
   await change("videos", [], list => list.filter(v => v.id !== id));
-  for (const name of [`subs ${id}`, `words ${id}`, ...await kept.names(`piece ${id} `)]) await kept.delete(name);
+  for (const name of [`subs ${id}`, `words ${id}`, ...await kept.names(`piece ${id} `), ...await kept.names(`model ${id} `)]) await kept.delete(name);
 }
 
 /** What the sharing needs to know about this browser. */
@@ -57,10 +57,24 @@ async function countOfAll() {
 }
 
 // ---------- Gemini ----------
-class Refused extends Error { constructor(message, later) { super(message); this.later = later; } }
+/** later = the same request may work in a few minutes. other = another model may do it now. */
+class Refused extends Error { constructor(message, later, other = later) { super(message); Object.assign(this, { later, other }); } }
+
+// Which model to ask. One that is busy or used up rests, so no request is wasted on it.
+const PAUSE = globalThis.echoSPause ?? 60_000, GAP = globalThis.echoSGap ?? 6; // milliseconds for a busy one, seconds between the first parts
+const resting = new Map(); // model → when it may be asked again
+const usedUp = async model => {
+  const { limit, used } = await count();
+  return (resting.get(model)?.until ?? 0) > Date.now() && resting.get(model).long || model === making.MODEL && limit > 0 && used >= limit;
+};
+const rest = (model, long) => resting.set(model, { until: Date.now() + (long ? 6 * 3600_000 : PAUSE), long });
+async function nextModel(tried) {
+  for (const model of making.MODELS) if (!tried.has(model) && !await usedUp(model) && (resting.get(model)?.until ?? 0) <= Date.now()) return model;
+  return null;
+}
 
 async function gemini(model, body, counts = true) {
-  const { gemini: key } = await keys();
+  const { gemini: key } = await keys(), best = counts && model === making.MODEL;
   if (!key) throw new Refused("Add your Gemini key in Settings first.", false);
   let answer, text;
   try { // in small pieces, because a browser gives up when nothing arrives for minutes
@@ -68,36 +82,46 @@ async function gemini(model, body, counts = true) {
       headers: { "Content-Type": "application/json", "x-goog-api-key": key } });
     text = await answer.text();
   } catch {
-    if (counts) await count({ busy: 1 });
+    if (best) await count({ busy: 1 });
+    if (counts) rest(model);
     throw new Refused("The connection to Google was lost.", true);
   }
   const code = answer.status;
   if (code === 200) {
-    if (counts) await count({ answered: 1 });
+    if (best) await count({ answered: 1 });
     return making.answerText(text.split(/\r?\n/).filter(row => row.startsWith("data:")).map(row => JSON.parse(row.slice(5))));
   }
   const limit = code === 429 ? making.dailyLimit(text) : null;
-  if (counts && limit) await count({ limit });
-  else if (counts && code >= 500) await count({ busy: 1 });
-  else if (counts && code !== 429) await count({ answered: 1 });
-  if (limit) throw new Refused("You used all free requests of today. New ones come at midnight in California.", false);
+  if (best) await count(limit ? { limit } : code >= 500 ? { busy: 1 } : code !== 429 ? { answered: 1 } : {});
+  if (counts && (code === 429 || code >= 500)) rest(model, !!limit);
+  else if (counts && (code === 404 || !best)) rest(model, true); // this one can't do it
+  if (limit) throw new Refused("You used all free requests of today. New ones come at midnight in California.", false, true);
   if (code === 429) throw new Refused("You reached the free limit for now.", true);
-  if ([400, 401, 403].includes(code)) throw new Refused("Google refused. Check your Gemini key, and that the video is public.", false);
-  if (code === 404) throw new Refused("Google can't find the model or the video.", false);
+  if ([400, 401, 403].includes(code)) throw new Refused("Google refused. Check your Gemini key, and that the video is public.", false, counts && !best);
+  if (code === 404) throw new Refused("Google can't find the model or the video.", false, true);
   throw new Refused("Google is too busy right now.", true);
 }
 
-/** Google is often busy, so we wait and try again a few times. */
+/** Asks the best model that has room. When none has, we wait and try again a few times. Returns the answer and the model. */
 async function patiently(id, body, run) {
-  for (const seconds of WAITS) try {
-    return await gemini(making.MODEL, body);
-  } catch (problem) {
-    if (!(problem instanceof Refused) || !problem.later) throw problem;
+  for (const seconds of [...WAITS, null]) {
+    const tried = new Set();
+    let problem = new Refused("Google is too busy right now.", true);
+    for (let model; (model = await nextModel(tried));) {
+      tried.add(model);
+      try {
+        return [await gemini(model, body), model];
+      } catch (refused) {
+        if (!(refused instanceof Refused) || !refused.other || run.stopped) throw refused;
+        if (refused.later) problem = refused;
+      }
+    }
+    if ((await Promise.all(making.MODELS.map(usedUp))).every(Boolean)) throw new Refused("You used all free requests of today. New ones come at midnight in California.", false);
+    if (seconds === null) throw problem;
     await setVideo(id, { message: `${problem.message} Trying again in ${Math.floor(seconds / 60) + 1} min.` });
     await wait(seconds);
     if (run.stopped) throw problem;
   }
-  return gemini(making.MODEL, body);
 }
 
 async function make(video) {
@@ -132,12 +156,14 @@ async function make(video) {
 
   const have = new Set((await finished()).map(([start]) => start)), todo = pieces.filter(([start]) => !have.has(start));
   const run = { stopped: "" }, failed = [];
-  const worker = async () => {
+  const worker = async index => {
+    await wait(index * GAP); // if Google is busy, only the first part finds out
     for (let piece; !run.stopped && (piece = todo.shift());) {
       try {
         const [from, to] = making.askedPart(piece, Math.floor(video.seconds));
-        const text = await patiently(id, making.subsRequest(id, from, to, making.promptFor(from, to, words.about, words.words)), run);
+        const [text, model] = await patiently(id, making.subsRequest(id, from, to, making.promptFor(from, to, words.about, words.words)), run);
         await kept.set(`piece ${id} ${piece[0]}`, making.readPiece(text, piece, Math.floor(video.seconds)));
+        await kept.set(`model ${id} ${piece[0]}`, model);
       } catch (problem) {
         if (problem instanceof Refused) run.stopped ||= problem.message; // start nothing new, but let running parts finish, because their requests are spent
         else failed.push(`${making.clock(piece[0])} to ${making.clock(piece[1])}`); // an odd answer costs only this part
@@ -145,9 +171,11 @@ async function make(video) {
       await show("working", "");
     }
   };
-  await Promise.all([1, 2, 3, 4].map(worker)); // more would pass the free limit for one minute
+  await Promise.all([0, 1, 2, 3].map(worker)); // more would pass the free limit for one minute
   if (run.stopped) return show("paused", run.stopped);
-  if (!failed.length) return show("ready", "Made in your browser.", { made: now() });
+  const light = (await Promise.all(pieces.map(([start]) => kept.get(`model ${id} ${start}`)))).filter(m => m?.includes("lite")).length;
+  // You should know when the lighter model did it, because its subs can be worse.
+  if (!failed.length) return show("ready", !light ? "Made in your browser." : `Made in your browser${light < pieces.length ? ", partly" : ""} with the lighter Gemini model.`, { made: now() });
   return show((await finished()).length ? "incomplete" : "failed", `These parts did not work: ${failed.sort().join(", ")}`);
 }
 
@@ -363,6 +391,10 @@ const actions = {
       const answer = await fetch(`${GOOGLE}/${making.MODEL}`, { headers: { "x-goog-api-key": key } }).catch(() => { throw new Problem("I can't reach Google. Check your internet."); });
       if ([400, 401, 403].includes(answer.status)) throw new Problem("Google did not accept that key. Copy it again.");
       if (!answer.ok) throw new Problem(`Google had a problem (${answer.status}). Try again later.`);
+    }
+    if (kind === "gemini") { // another key has its own limits
+      resting.clear();
+      await change("count", {}, () => ({}));
     }
     await change("keys", {}, old => ({ ...old, [kind]: key || undefined }));
   },
