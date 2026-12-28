@@ -22,6 +22,7 @@ async function forget(id) {
 
 /** What the sharing needs to know about this browser. */
 const device = {
+  style: !globalThis.chrome?.runtime?.id, // only the page changes the style, the extension follows
   removed: async id => { if ((await own()).find(v => v.id === id)?.status !== "working") await forget(id); },
   list: async () => {
     const { day, used, busy } = await count();
@@ -428,3 +429,6 @@ export const site = {
   },
 };
 let making_now = false;
+
+/** For the extension, which makes subs in the same way. */
+export const inside = { device, own, addVideo, setVideo, work, share, countOfAll, hasPc, keys, actions };
