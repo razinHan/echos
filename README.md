@@ -1,6 +1,6 @@
 # echoS
 
-My private first version of a subtitle app. I use it myself every day, and it only keeps getting fixes.
+My private first version of a subtitle app. I still use it myself.
 
 **The public project is [Hintmark](https://github.com/razinHan/hintmark): English subs for YouTube videos and lives that have none. Please look there.**
 
