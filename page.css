@@ -50,6 +50,7 @@ main { padding: 24px 32px 48px; min-width: 0; }
 .section { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 18px 16px; }
 .title { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.onair { display: inline-block; padding: 1px 8px; border-radius: 6px; background: #b3261e; color: #fff; font-size: 12px; font-weight: 700; }
 .state { font-size: 14px; font-weight: 600; color: var(--main); }
 .parts { display: flex; gap: 4px; }
 .parts i { flex: 1; height: 6px; border-radius: 3px; background: var(--track); }

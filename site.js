@@ -1,7 +1,7 @@
 // The website without a program on the PC: this browser makes the subs with your own Gemini key.
 // It answers the same questions as helper.py, so page.js works with both.
 import * as making from "./making.js";
-import { cloud, shared, kept, change, finger, Problem, Offline, EMPTY_PACK } from "./cloud.js";
+import { cloud, shared, kept, change, finger, Problem, Offline, EMPTY_PACK, currentLives } from "./cloud.js";
 import { readStyle } from "./style.js";
 
 const FREE = 20; // reported by developers. Google does not publish it
@@ -217,11 +217,12 @@ async function youTube(path, query, key) {
 
 async function videosOf(ids) {
   if (!ids.length) return [];
-  return (await youTube("videos", { part: "snippet,contentDetails", id: ids.slice(0, 50).join(","), hl: "en" })).map(item => {
+  return (await youTube("videos", { part: "snippet,contentDetails,liveStreamingDetails", id: ids.slice(0, 50).join(","), hl: "en" })).map(item => {
     const { title, localized, liveBroadcastContent } = item.snippet, english = localized?.title ?? "";
     return { id: item.id, title, title_en: english !== title && !making.needsEnglish(english) ? english : "",
       seconds: making.parseDuration(item.contentDetails.duration), hasSubs: item.contentDetails.caption === "true", finished: (liveBroadcastContent ?? "none") === "none",
-      published: Date.parse(item.snippet.publishedAt) / 1000 || 0 };
+      published: Date.parse(item.snippet.publishedAt) / 1000 || 0, channel: item.snippet.channelTitle ?? "", live: liveBroadcastContent === "live",
+      starts: Date.parse(item.liveStreamingDetails?.actualStartTime ?? item.liveStreamingDetails?.scheduledStartTime) / 1000 || 0 };
   });
 }
 
@@ -247,11 +248,16 @@ async function look() {
   const channels = await channelsHere();
   if (channels.length) await kept.set("looked", now());
   let found = 0;
+  const lives = [];
   for (const channel of channels) {
     const seen = new Set(await kept.get("seen", []));
     const ids = (await latest(channel)).filter(id => !seen.has(id));
     for (const video of await videosOf(ids)) {
-      if (!video.finished || !video.seconds) continue; // a premiere or live stream: look again next time
+      if (!video.finished || !video.seconds) { // a premiere or live stream: look again next time
+        const { id, title, title_en, channel, live, starts } = video;
+        if (!video.finished && !making.looksLikeMusic(title)) lives.push({ id, title, title_en, channel, live, starts });
+        continue;
+      }
       const [status, message] = making.newUpload(video.title, video.seconds, await subLanguages(video)) ?? [""];
       await change("seen", [], list => [...list, video.id].slice(-500));
       if (!status || (await overview()).videos.some(v => v.id === video.id)) continue;
@@ -259,6 +265,7 @@ async function look() {
       found++;
     }
   }
+  if (channels.length) await kept.set("lives", { at: Math.floor(now()), rows: lives });
   return { new: found };
 }
 /** The upload date of videos that came without one, so the list can be sorted by it. */
@@ -268,15 +275,16 @@ async function findDates() {
   for (const id of todo) await setVideo(id, { published: found.get(id) ?? 0, noDate: !found.get(id) });
 }
 
-/** While the page is open, it looks every 10 minutes by itself. */
+/** While the page is open, it looks every 5 minutes by itself. */
 async function lookNow() {
-  if ((await keys()).youtube && now() - await kept.get("looked", 0) > 600)
+  if ((await keys()).youtube && now() - await kept.get("looked", 0) > 300)
     await look().then(findDates).catch(problem => { if (!(problem instanceof Problem)) console.error(problem); });
 }
 const latest = async channel => (await youTube("playlistItems", { part: "contentDetails", playlistId: channel.uploads, maxResults: 10 })).map(i => i.contentDetails.videoId);
 
 async function follow(channel) {
-  const old = await latest(channel); // old videos count as seen, so only new ones appear
+  const all = await latest(channel), lives = new Set((await videosOf(all)).filter(v => !v.finished).map(v => v.id));
+  const old = all.filter(id => !lives.has(id)); // old videos count as seen, so only new ones appear. A live is not old
   await change("seen", [], list => [...new Set([...list, ...old])].slice(-500));
   await change("channels", [], list => [...list.filter(c => c.id !== channel.id), channel]);
 }
@@ -314,7 +322,7 @@ async function overview() {
   return {
     mode: "web", videos: videos.map(v => ({ ...v, published: dates[v.id] ?? 0 })).sort((a, b) => (b.added ?? 0) - (a.added ?? 0)), others: [...others.values()].filter(v => !list.has(v.id)), unknown: [],
     trouble: "", paused_until: 0, folder: "", channels: await kept.get("channels") ?? (await pc())?.channels ?? [], ...await countOfAll(),
-    style: await kept.get("style", null),
+    style: await kept.get("style", null), lives: currentLives(await kept.get("lives", null)),
     keys: { gemini: !!gemini, youtube: !!youtube }, hasPc: await hasPc(),
     account: { known: cloud.known, email: account?.email ?? "", problem: state.problem, last: state.last / 1000 },
   };

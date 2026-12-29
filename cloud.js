@@ -153,6 +153,13 @@ const samePack = (a, b) => {
   return plain(a) === plain(b);
 };
 
+/** What is live now or soon, from the last look of any device. An old look can't say what is live now. */
+export function currentLives(found, now = Date.now() / 1000) {
+  const fresh = now - (found?.at ?? 0) < 40 * 60;
+  return (found?.rows ?? []).filter(r => r.live ? fresh : r.starts > now - 3 * 3600 && r.starts < now + 14 * 86400)
+    .sort((a, b) => b.live - a.live || a.starts - b.starts);
+}
+
 // ---------- sharing ----------
 const FRESH = { device: "", since: 0, others: {}, subs: {}, removed: {}, pack: null, packRev: 0, style: null, list: "", problem: "", last: 0 };
 
@@ -219,6 +226,11 @@ async function take(state, { kind, id, data, rev }, own) {
     // Mine stays only when I changed it here since the last time. It is sent in the same round.
     await change("style", null, now => own?.style && now && state.style && !sameStyle(now, state.style) ? now : readStyle(data));
     state.style = readStyle(data);
+  } else if (kind === "live" && id === "now" && data) { // the newest look counts
+    const rows = data.rows.filter(r => /^[\w-]{11}$/.test(r.id)).map(r => ({ id: r.id, title: String(r.title), title_en: String(r.title_en ?? ""),
+      channel: String(r.channel ?? ""), live: !!r.live, starts: Number(r.starts) || 0 }));
+    await change("lives", null, old => data.at > (old?.at ?? 0) ? { at: data.at, rows } : old);
+    state.lives = data.at;
   } else if (kind === "removed") {
     if (!data) delete state.removed[id];
     else {
@@ -273,6 +285,11 @@ async function send(state, own) {
   if (style && !(state.style && sameStyle(style, state.style))) {
     await cloud.put("style", "style", readStyle(style));
     state.style = style;
+  }
+  const lives = await kept.get("lives", null);
+  if (lives && lives.at > (state.lives ?? 0) && (lives.rows.length || state.hadLives)) { // nothing before and nothing now is no news
+    await cloud.put("live", "now", { by: state.device, ...lives });
+    Object.assign(state, { lives: lives.at, hadLives: lives.rows.length > 0 });
   }
   const list = await own.list(); // last, so the subs are there before a device reads that they are ready
   if (JSON.stringify(list) === state.list) return;

@@ -209,7 +209,7 @@ function signIn() {
 // ---------- videos ----------
 function picture(video, watch) {
   const link = `https://www.youtube.com/watch?v=${video.id}`;
-  const inside = [h("img", { src: `https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`, alt: "", loading: "lazy" }), h("b", clock(video.seconds))];
+  const inside = [h("img", { src: `https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`, alt: "", loading: "lazy" }), video.seconds > 0 && h("b", clock(video.seconds))].filter(Boolean);
   return watch ? h("a.picture", { href: link, target: "_blank", ariaLabel: `Watch ${nameOf(video)} on YouTube` }, inside)
     : h("div.picture", inside);
 }
@@ -285,6 +285,33 @@ function videosPage() {
     section("Ready", "", ready.length ? h("div.grid", ready.map(readyCard)) : h("p.small", "No subs yet. Press Add a link to begin.")),
     skipped.length > 0 && section("Skipped", "", h("div.card.list", skipped.map(video => h("div", h("div", h("p.title", nameOf(video)), h("p.small", video.message)),
       h("span.own.row", button("Make subs", () => makeSubs(`https://youtu.be/${video.id}`), "plain"), menu(video)))))),
+  ];
+}
+
+// ---------- live ----------
+const when = seconds => {
+  const date = new Date(seconds * 1000), time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return date.toDateString() === new Date().toDateString() ? `Today, ${time}` : `${date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}, ${time}`;
+};
+const openVideo = id => window.open(`https://www.youtube.com/watch?v=${id}`);
+const liveCard = live => h("div.card.stack",
+  h("div.beside", picture(live, true), h("div.grow", live.live && h("span.onair", "LIVE"), h("p.title", nameOf(live)), h("p.small", live.live ? live.channel : `${live.channel} · ${when(live.starts)}`))),
+  live.live && h("div.row.end", button("Watch", () => openVideo(live.id), "strong")));
+
+function livePage() {
+  const lives = list.lives ?? [], on = lives.filter(l => l.live), soon = lives.filter(l => !l.live);
+  return [
+    h("div.top", h("h1", "Live"), button("Refresh", async () => {
+      try { const { asked } = await ask("look", true); await refresh(); note(asked ? "I asked your PC to look." : list.lives?.some(l => l.live) ? "" : "Nobody is live right now."); } catch (problem) { note(problem.message); }
+    }, "plain"), button("Open a link", () => openDialog("Open a live", field("YouTube link", "link"), "Open", async form => {
+      const id = form.link.value.match(/(?:v=|youtu\.be\/|\/live\/|\/shorts\/|\/embed\/)([\w-]{11})/)?.[1];
+      if (!id) throw new Error("That is not a YouTube video link.");
+      openVideo(id);
+    }), "strong")),
+    !document.documentElement.dataset.echosExtension && h("div.card", h("b", "Live subs need the echoS extension"), h("p.small", "It translates while you watch on YouTube.")),
+    section("Live now", "", on.length ? on.map(liveCard) : h("p.small", "Nobody is live on your channels.")),
+    soon.length > 0 && section("Coming up", "", soon.map(liveCard)),
+    section("How it works", "", h("p.small", "Open a live, press the echoS button on the video, then Start. It works on every YouTube video, also on channels that you don't follow.")),
   ];
 }
 
@@ -418,7 +445,7 @@ function stylePage() {
 }
 
 // ---------- drawing ----------
-const PAGES = { videos: videosPage, context: contextPage, settings: settingsPage, style: stylePage };
+const PAGES = { videos: videosPage, live: livePage, context: contextPage, settings: settingsPage, style: stylePage };
 
 function draw(always = false) {
   if (!list || !pack) return;
