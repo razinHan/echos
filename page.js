@@ -1,6 +1,11 @@
 // The page of echoS. It works in two ways: with the program on your PC (helper.py), or as a website that does everything itself (site.js).
 import * as styles from "./style.js";
 
+if (window.top !== window) { // another website shows echoS inside itself, to make you press something here
+  document.documentElement.remove();
+  throw new Error("echoS does not work inside another website.");
+}
+
 const $ = id => document.getElementById(id);
 /** h("p.small", { onclick }, child, "text") makes one element. */
 function h(what, ...rest) {

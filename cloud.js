@@ -210,7 +210,7 @@ export const shared = {
 async function take(state, { kind, id, data, rev }, own) {
   const mine = data?.by === state.device;
   if (kind === "list" && id !== state.device) {
-    if (data) state.others[id] = data; else delete state.others[id];
+    if (data) state.others[id] = { ...data, videos: data.videos.filter(v => /^[\w-]{11}$/.test(v.id)) }; else delete state.others[id];
   } else if (kind === "subs" && /^[\w-]{11}$/.test(id) && !mine) {
     if (data) {
       await kept.set(`subs ${id}`, data.lines.map(l => ({ start: Number(l.start), end: Number(l.end), text: String(l.text), ko: String(l.ko ?? ""),
@@ -231,7 +231,7 @@ async function take(state, { kind, id, data, rev }, own) {
       channel: String(r.channel ?? ""), live: !!r.live, starts: Number(r.starts) || 0 }));
     await change("lives", null, old => data.at > (old?.at ?? 0) ? { at: data.at, rows } : old);
     state.lives = data.at;
-  } else if (kind === "removed") {
+  } else if (kind === "removed" && /^[\w-]{11}$/.test(id)) {
     if (!data) delete state.removed[id];
     else {
       state.removed[id] = true;
